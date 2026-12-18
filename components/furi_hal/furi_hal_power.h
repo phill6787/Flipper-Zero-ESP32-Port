@@ -5,6 +5,7 @@
 
 #include <core/common_defines.h>
 #include <property.h>
+#include <esp_adc/adc_oneshot.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -63,6 +64,16 @@ void furi_hal_power_debug_get(PropertyValueCallback callback, void* context);
 /** True only when a charger IC confirms VBUS is absent (running on battery).
  * False on boards without one, so they never gate light sleep on it. */
 bool furi_hal_power_is_running_on_battery(void);
+
+/** Handle to the shared ADC oneshot unit used for battery sensing.
+ *
+ * ESP-IDF's oneshot ADC driver allows exactly one handle per ADC unit and this
+ * HAL claims ADC_UNIT_1, so other consumers (e.g. an analog input knob on an
+ * ADC1 pin) must share it: configure your own channel on the returned handle
+ * with adc_oneshot_config_channel() and read with adc_oneshot_read().
+ * Returns NULL until the ADC has been initialized (the first battery sample
+ * does that) — retry later. */
+adc_oneshot_unit_handle_t furi_hal_power_get_adc_handle(void);
 
 /** Gate for automatic light sleep: true permits it, false blocks it (the
  * default). Idempotent. Even when permitted, IDF sleeps only once every other

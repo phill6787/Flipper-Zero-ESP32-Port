@@ -76,7 +76,12 @@ static esp_pm_sleep_cbs_register_config_t furi_hal_power_ls_cbs = {
 #define FURI_HAL_POWER_LOW_BATTERY_THRESHOLD_V  (3.35f)
 #define FURI_HAL_POWER_EMPTY_BATTERY_VOLTAGE_V  (3.27f)
 #define FURI_HAL_POWER_FULL_BATTERY_VOLTAGE_V   (4.20f)
+/* Battery-sense divider. Defaults to the /3 divider of the LilyGo T-Embed and the
+ * Waveshare C6 boards; a board with a different divider (e.g. the Freenove
+ * ESP32-S3 Display, which uses /2) overrides it in its board header. */
+#ifndef FURI_HAL_POWER_ADC_DIVIDER_RATIO
 #define FURI_HAL_POWER_ADC_DIVIDER_RATIO        (3.0f)
+#endif
 #define FURI_HAL_POWER_SAMPLE_REFRESH_US        (250000LL)
 #define FURI_HAL_POWER_CHARGE_LIMIT_MIN_V       (3.840f)
 #define FURI_HAL_POWER_CHARGE_LIMIT_MAX_V       (4.208f)
@@ -250,6 +255,11 @@ static void furi_hal_power_ensure_initialized(void) {
     furi_hal_power.adc_cali_ready = furi_hal_power_adc_calibration_init(
         adc_unit, adc_channel, channel_config.atten, &furi_hal_power.adc_cali_handle);
     furi_hal_power.initialized = true;
+}
+
+adc_oneshot_unit_handle_t furi_hal_power_get_adc_handle(void) {
+    furi_hal_power_ensure_initialized();
+    return furi_hal_power.adc_ready ? furi_hal_power.adc_handle : NULL;
 }
 
 static bool furi_hal_power_is_usb_present(void) {

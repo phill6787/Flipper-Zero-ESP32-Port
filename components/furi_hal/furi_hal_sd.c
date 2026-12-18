@@ -21,11 +21,29 @@
 #include <esp_memory_utils.h>
 #include <sdmmc_cmd.h>
 #include <driver/sdspi_host.h>
+#include <driver/spi_master.h>
+
+#include "boards/board.h"
 
 static const char* TAG = "FuriHalSd";
 
 #define SD_FATFS_DRIVE "0:"
-#define SD_SPI_HOST    SPI2_HOST
+/* SD bus. Boards that wire the card to its own SPI bus define BOARD_SD_SPI_HOST
+ * in their board header; this HAL then initializes that bus from
+ * BOARD_PIN_SD_SCK/MOSI/MISO. By default the card shares the display's host --
+ * ESP-IDF's sdspi_host_init() is a no-op in 5.x, so there the panel driver has
+ * already brought the bus up and its SCK/MOSI lines are what the card sees.
+ * SD_SHARED_LCD_HOST is the host the display uses (boards without an SPI display,
+ * e.g. the I2C OLED one, define no BOARD_LCD_SPI_HOST at all). */
+#ifndef BOARD_SD_SPI_HOST
+#define BOARD_SD_SPI_HOST SPI2_HOST
+#endif
+#ifdef BOARD_LCD_SPI_HOST
+#define SD_SHARED_LCD_HOST BOARD_LCD_SPI_HOST
+#else
+#define SD_SHARED_LCD_HOST SPI2_HOST
+#endif
+#define SD_SPI_HOST    BOARD_SD_SPI_HOST
 #define SD_MAX_FREQ    (20 * 1000) /* 20 MHz — conservative for shared bus */
 #define SD_BOUNCE_SECTORS 8 /* 4 KiB persistent DMA bounce buffer */
 
@@ -59,15 +77,81 @@ static bool sd_buf_is_dma_capable(const void* buf) {
     return !esp_ptr_external_ram(buf);
 }
 
+/* True when the card owns its SPI bus instead of sharing the display's. */
+static bool sd_bus_is_dedicated(void) {
+    return SD_SPI_HOST != SD_SHARED_LCD_HOST;
+}
+
+/* An unmapped SD pin (UINT16_MAX) or an unused bus pin must never count as a match. */
+static bool sd_pin_conflicts(uint16_t bus_pin, const GpioPin* sd_pin) {
+    return sd_pin->pin != UINT16_MAX && bus_pin != UINT16_MAX && bus_pin == sd_pin->pin;
+}
+
 static bool sd_host_conflicts_with(const FuriHalSpiBus* bus) {
     if(!bus || !bus->initialized) return false;
 
     /* No conflict if bus shares the same SPI host (CS-based multiplexing) */
     if(bus->host_id == SD_SPI_HOST) return false;
 
-    return bus->mosi_pin == gpio_sdcard_miso.pin || bus->miso_pin == gpio_sdcard_miso.pin ||
-           bus->mosi_pin == gpio_sdcard_cs.pin || bus->miso_pin == gpio_sdcard_cs.pin ||
-           bus->sck_pin == gpio_sdcard_cs.pin;
+    return sd_pin_conflicts(bus->mosi_pin, &gpio_sdcard_miso) ||
+           sd_pin_conflicts(bus->miso_pin, &gpio_sdcard_miso) ||
+           sd_pin_conflicts(bus->mosi_pin, &gpio_sdcard_cs) ||
+           sd_pin_conflicts(bus->miso_pin, &gpio_sdcard_cs) ||
+           sd_pin_conflicts(bus->sck_pin, &gpio_sdcard_cs) ||
+           sd_pin_conflicts(bus->mosi_pin, &gpio_sdcard_mosi) ||
+           sd_pin_conflicts(bus->miso_pin, &gpio_sdcard_mosi) ||
+           sd_pin_conflicts(bus->sck_pin, &gpio_sdcard_mosi) ||
+           sd_pin_conflicts(bus->mosi_pin, &gpio_sdcard_sck) ||
+           sd_pin_conflicts(bus->miso_pin, &gpio_sdcard_sck) ||
+           sd_pin_conflicts(bus->sck_pin, &gpio_sdcard_sck);
+}
+
+/* Bring up the card's own SPI bus. Boards that share the display bus are skipped:
+ * the panel driver owns that bus (see furi_hal_display.c). Without this the
+ * BOARD_PIN_SD_SCK/SD_MOSI of such a board would silently do nothing. */
+static esp_err_t sd_bus_init_dedicated(void) {
+    if(!sd_bus_is_dedicated()) return ESP_OK;
+
+    if(gpio_sdcard_sck.pin == UINT16_MAX || gpio_sdcard_miso.pin == UINT16_MAX ||
+       gpio_sdcard_mosi.pin == UINT16_MAX) {
+        ESP_LOGE(
+            TAG,
+            "SD bus is dedicated (host %d) but BOARD_PIN_SD_SCK/MISO/MOSI are not all set",
+            (int)SD_SPI_HOST);
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    spi_bus_config_t bus_cfg = {
+        .mosi_io_num = gpio_sdcard_mosi.pin,
+        .miso_io_num = gpio_sdcard_miso.pin,
+        .sclk_io_num = gpio_sdcard_sck.pin,
+        .quadwp_io_num = -1,
+        .quadhd_io_num = -1,
+        .max_transfer_sz = 512 * SD_BOUNCE_SECTORS,
+    };
+
+    esp_err_t err = spi_bus_initialize(SD_SPI_HOST, &bus_cfg, SPI_DMA_CH_AUTO);
+    if(err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
+        ESP_LOGE(
+            TAG, "SD SPI bus init on host %d failed: %s", (int)SD_SPI_HOST, esp_err_to_name(err));
+        return err;
+    }
+
+    ESP_LOGI(
+        TAG,
+        "SD dedicated SPI bus host=%d SCK=%u MISO=%u MOSI=%u CS=%u",
+        (int)SD_SPI_HOST,
+        gpio_sdcard_sck.pin,
+        gpio_sdcard_miso.pin,
+        gpio_sdcard_mosi.pin,
+        gpio_sdcard_cs.pin);
+    return ESP_OK;
+}
+
+static void sd_bus_deinit_dedicated(void) {
+    if(sd_bus_is_dedicated()) {
+        spi_bus_free(SD_SPI_HOST);
+    }
 }
 
 static uint16_t sd_read_le16(const uint8_t* data) {
@@ -523,6 +607,9 @@ static void sd_release_host(void) {
 
     sdspi_host_deinit();
 
+    /* Release the card's own bus; a shared display bus is owned by the panel. */
+    sd_bus_deinit_dedicated();
+
     free(sd_card);
     sd_card = NULL;
     sd_initialized = false;
@@ -539,13 +626,33 @@ static bool sd_prepare_card(void) {
        sd_host_conflicts_with(&furi_hal_spi_bus_subghz)) {
         ESP_LOGW(
             TAG,
-            "Skipping SD init because SPI2_HOST is reserved for the external CC1101 pin set");
+            "Skipping SD init: an initialized SPI bus already owns one of the SD pins "
+            "(SD CS=%u MISO=%u SCK=%u MOSI=%u)",
+            gpio_sdcard_cs.pin,
+            gpio_sdcard_miso.pin,
+            gpio_sdcard_sck.pin,
+            gpio_sdcard_mosi.pin);
         return false;
     }
 
     sd_release_host();
 
-    ESP_LOGI(TAG, "Initializing SD card on SPI2_HOST, CS=GPIO%d", gpio_sdcard_cs.pin);
+    esp_err_t bus_err = sd_bus_init_dedicated();
+    if(bus_err != ESP_OK) {
+        return false;
+    }
+
+    /* Print the pins rather than the host name: SPI_HOST ids are enum values
+     * (SPI3_HOST == 2), so a name would be misleading. */
+    ESP_LOGI(
+        TAG,
+        "Initializing SD card: host id=%d CS=%u MISO=%u SCK=%u MOSI=%u (%s bus)",
+        (int)SD_SPI_HOST,
+        gpio_sdcard_cs.pin,
+        gpio_sdcard_miso.pin,
+        gpio_sdcard_sck.pin,
+        gpio_sdcard_mosi.pin,
+        sd_bus_is_dedicated() ? "dedicated" : "shared");
 
     sdspi_device_config_t dev_cfg = SDSPI_DEVICE_CONFIG_DEFAULT();
     dev_cfg.host_id = SD_SPI_HOST;

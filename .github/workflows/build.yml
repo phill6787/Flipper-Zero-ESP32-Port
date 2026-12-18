@@ -34,6 +34,12 @@ jobs:
             artifact_name: flipper-waveshare-c6-1.9
             chip: esp32c6
             flash_size: 8MB
+          - name: freenove_s3_display
+            script_key: freenove_s3_display
+            build_dir: build_freenove
+            artifact_name: flipper-freenove-s3-display
+            chip: esp32s3
+            flash_size: 16MB
 
     steps:
       - name: Checkout code

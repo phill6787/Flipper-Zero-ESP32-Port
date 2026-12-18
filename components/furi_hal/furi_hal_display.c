@@ -22,6 +22,12 @@
 #include <esp_lcd_panel_ops.h>
 #include <freertos/semphr.h>
 
+#if defined(BOARD_LCD_PANEL_ILI9341) && BOARD_LCD_PANEL_ILI9341
+/* ILI9341 panel driver from the component registry (espressif/esp_lcd_ili9341) —
+ * ESP-IDF itself only ships ST7789 + SSD1306 vendor drivers. */
+#include <esp_lcd_ili9341.h>
+#endif
+
 static const char* TAG = "FuriHalDisplay";
 
 /* Display dimensions from board config */
@@ -68,9 +74,23 @@ static uint16_t bg_color;
 
 /* SPI configuration from board config */
 #define LCD_SPI_HOST   BOARD_LCD_SPI_HOST
+
+/* SD bus selection (see furi_hal_sd.c): boards that give the card its own SPI
+ * bus set BOARD_SD_SPI_HOST; by default it shares this panel bus. When it is
+ * shared, this bus must reserve the card's MISO pin -- otherwise the pin
+ * belongs to the SD bus and leaving it to the panel would make both drivers
+ * claim it. */
+#ifndef BOARD_SD_SPI_HOST
+#define BOARD_SD_SPI_HOST LCD_SPI_HOST
+#endif
+#define LCD_SD_SHARED_BUS (BOARD_SD_SPI_HOST == LCD_SPI_HOST)
 #define LCD_SPI_FREQ   BOARD_LCD_SPI_FREQ_HZ
 #define LCD_CMD_BITS   BOARD_LCD_CMD_BITS
 #define LCD_PARAM_BITS BOARD_LCD_PARAM_BITS
+
+/* Panels whose RESX is tied to the board power-on reset expose no host-controlled
+ * reset line; the board header marks that case with BOARD_PIN_LCD_RST == UINT16_MAX. */
+#define LCD_RST_CONNECTED (gpio_lcd_rst.pin != UINT16_MAX)
 
 /* Stripe-based rendering: render & DMA-send N lines at a time.
  * Reduces DMA buffer from full-frame (~100KB) to a small stripe (~5KB). */
@@ -170,7 +190,9 @@ void furi_hal_display_init(void) {
     /* Initialize SPI bus */
     spi_bus_config_t bus_cfg = {
         .mosi_io_num = gpio_lcd_din.pin,
-        .miso_io_num = gpio_sdcard_miso.pin,
+        /* On a shared bus the panel must reserve the SD MISO pin; with a
+         * dedicated SD bus that pin belongs to the SD host (furi_hal_sd.c). */
+        .miso_io_num = LCD_SD_SHARED_BUS ? (int)gpio_sdcard_miso.pin : -1,
         .sclk_io_num = gpio_lcd_clk.pin,
         .quadwp_io_num = -1,
         .quadhd_io_num = -1,
@@ -197,9 +219,10 @@ void furi_hal_display_init(void) {
     };
     ESP_ERROR_CHECK(esp_lcd_new_panel_io_spi(LCD_SPI_HOST, &io_config, &io_handle));
 
-    /* Create ST7789 panel */
+    /* Create the panel driver selected by the board (ST7789 unless the board asks
+     * for the ILI9341 driver). */
     esp_lcd_panel_dev_config_t panel_config = {
-        .reset_gpio_num = gpio_lcd_rst.pin,
+        .reset_gpio_num = LCD_RST_CONNECTED ? (int)gpio_lcd_rst.pin : -1,
 #if defined(BOARD_LCD_COLOR_ORDER_BGR) && BOARD_LCD_COLOR_ORDER_BGR
         .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_BGR,
 #else
@@ -218,18 +241,22 @@ void furi_hal_display_init(void) {
      * SWRESET command → full panel init → re-assert COLMOD. After that the panel
      * is in *our* configuration regardless of what ran before. */
 
-    /* 1) Hardware reset pulse on RESX (HIGH → LOW → HIGH, generous timing). */
-    gpio_config_t rst_cfg = {
-        .mode = GPIO_MODE_OUTPUT,
-        .pin_bit_mask = 1ULL << gpio_lcd_rst.pin,
-    };
-    gpio_config(&rst_cfg);
-    gpio_set_level((gpio_num_t)gpio_lcd_rst.pin, 1);   /* ensure a clean falling edge */
-    vTaskDelay(pdMS_TO_TICKS(10));
-    gpio_set_level((gpio_num_t)gpio_lcd_rst.pin, 0);   /* assert reset (active low) */
-    vTaskDelay(pdMS_TO_TICKS(20));                      /* RESX min low is 10us; be generous */
-    gpio_set_level((gpio_num_t)gpio_lcd_rst.pin, 1);   /* release reset */
-    vTaskDelay(pdMS_TO_TICKS(150));                     /* ST7789: wait ≥120ms after reset */
+    /* 1) Hardware reset pulse on RESX (HIGH → LOW → HIGH, generous timing).
+     *    Skipped when the panel has no host-controlled reset line (e.g. the
+     *    Freenove ES3C28P, where RESX is tied to the board reset). */
+    if(LCD_RST_CONNECTED) {
+        gpio_config_t rst_cfg = {
+            .mode = GPIO_MODE_OUTPUT,
+            .pin_bit_mask = 1ULL << gpio_lcd_rst.pin,
+        };
+        gpio_config(&rst_cfg);
+        gpio_set_level((gpio_num_t)gpio_lcd_rst.pin, 1);   /* ensure a clean falling edge */
+        vTaskDelay(pdMS_TO_TICKS(10));
+        gpio_set_level((gpio_num_t)gpio_lcd_rst.pin, 0);   /* assert reset (active low) */
+        vTaskDelay(pdMS_TO_TICKS(20));                      /* RESX min low is 10us; be generous */
+        gpio_set_level((gpio_num_t)gpio_lcd_rst.pin, 1);   /* release reset */
+        vTaskDelay(pdMS_TO_TICKS(150));                     /* wait ≥120ms after reset */
+    }
 
     /* 2) Software reset (0x01) — re-loads all registers to factory defaults
      *    even if the RESX pulse above didn't fully take (e.g. a glitch on the
@@ -238,7 +265,12 @@ void furi_hal_display_init(void) {
     ESP_ERROR_CHECK(esp_lcd_panel_io_tx_param(io_handle, 0x01 /* SWRESET */, NULL, 0));
     vTaskDelay(pdMS_TO_TICKS(150));
 
+#if defined(BOARD_LCD_PANEL_ILI9341) && BOARD_LCD_PANEL_ILI9341
+    /* ILI9341 driver issues its own reset (when wired) + SLPOUT + COLMOD + MADCTL */
+    ESP_ERROR_CHECK(esp_lcd_new_panel_ili9341(io_handle, &panel_config, &panel_handle));
+#else
     ESP_ERROR_CHECK(esp_lcd_new_panel_st7789(io_handle, &panel_config, &panel_handle));
+#endif
 
     /* 3) esp_lcd does another RESX pulse, then SLPOUT + COLMOD + MADCTL. */
     ESP_ERROR_CHECK(esp_lcd_panel_reset(panel_handle));

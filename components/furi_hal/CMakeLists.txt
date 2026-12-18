@@ -3,10 +3,19 @@
 #   waveshare_c6_1.9        - Waveshare ESP32-C6-LCD-1.9 (default, touch input)
 #   waveshare_c6_1.47       - Waveshare ESP32-C6-LCD-1.47 (touch input + IMU)
 #   lilygo_t_embed_cc1101   - LilyGo T-Embed CC1101 (ESP32-S3, encoder input, CC1101/NFC/IR)
+#   freenove_s3_display     - Freenove ESP32-S3 Display 2.8" (ESP32-S3, ILI9341 + FT6336G touch)
+#   thormini                - DIY ESP32-S3 + SH1106 OLED (furi_hal_display_sh1106.c)
 if(NOT DEFINED FLIPPER_BOARD)
     set(FLIPPER_BOARD "waveshare_c6_1.9" CACHE STRING "Target board for Flipper ESP32 port")
 endif()
 message(STATUS "Flipper board: ${FLIPPER_BOARD}")
+
+# Fail loudly when the selected board header does not belong to IDF_TARGET.
+# Without this the board falls back to waveshare_c6_1.9 (see the default above
+# and boards/board.h) and the firmware boots with a foreign pin map while any
+# edit to the intended board header looks ignored.
+set(FURI_HAL_BOARD_DIR "${CMAKE_CURRENT_LIST_DIR}/boards")
+include("${CMAKE_CURRENT_LIST_DIR}/cmake/furi_hal_board_check.cmake")
 
 set(FURI_HAL_SRCS
     "furi_hal.c"

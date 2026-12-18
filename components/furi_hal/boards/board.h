@@ -8,6 +8,8 @@
 
 #pragma once
 
+#include <stdint.h>
+
 #if defined(BOARD_INCLUDE)
 /* CMake sets BOARD_INCLUDE to e.g. "boards/board_waveshare_c6_1.9.h" */
 #include BOARD_INCLUDE
@@ -28,4 +30,14 @@
 #if !defined(BOARD_DISPLAY_SH1106) && !defined(BOARD_DISPLAY_SSD1306) && \
     !defined(BOARD_PIN_LCD_MOSI)
 #error "Board header must define a supported display and its pins"
+#endif
+
+/* Optional SD pins: BOARD_PIN_SD_CS/MISO are mandatory (furi_hal_resources.c),
+ * BOARD_PIN_SD_SCK/MOSI only carry a pin on boards that give the card its own
+ * SPI bus and therefore define BOARD_SD_SPI_HOST (see furi_hal_sd.h). */
+#ifndef BOARD_PIN_SD_SCK
+#define BOARD_PIN_SD_SCK UINT16_MAX
+#endif
+#ifndef BOARD_PIN_SD_MOSI
+#define BOARD_PIN_SD_MOSI UINT16_MAX
 #endif

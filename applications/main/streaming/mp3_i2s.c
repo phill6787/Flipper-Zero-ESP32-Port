@@ -93,8 +93,9 @@ static int32_t mp3_i2s_writer_task(void* ctx) {
     return 0;
 }
 
+#if BOARD_HAS_SPEAKER
 bool mp3_i2s_init(uint32_t sample_rate) {
-    if(i2s_tx) return true;
+    if(i2s_tx) & return true;
 
     tx_buf = heap_caps_malloc(CHUNK_FRAMES * 2 * sizeof(int16_t),
                               MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
@@ -161,6 +162,7 @@ err_rb:
     heap_caps_free(tx_buf);           tx_buf = NULL;
     return false;
 }
+#endif  /* BOARD_HAS_SPEAKER */
 
 void mp3_i2s_deinit(void) {
     if(writer_thread) {

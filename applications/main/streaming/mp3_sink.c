@@ -1,11 +1,14 @@
+
 #include "mp3_sink.h"
 #include "mp3_i2s.h"
 #include "airplay_raop.h"
+
 
 static bool s_airplay = false;
 static uint32_t s_rate = 44100;
 static uint8_t s_vol = 80;
 
+#if BOARD_HAS_SPEAKER
 bool mp3_sink_init_speaker(uint32_t sample_rate) {
     s_rate = sample_rate;
     s_airplay = false;
@@ -20,6 +23,7 @@ void mp3_sink_deinit(void) {
         mp3_i2s_deinit();
     }
 }
+
 
 bool mp3_sink_switch_airplay(uint32_t recv_ip, uint16_t rtsp_port, uint32_t local_ip) {
     if(s_airplay) return true;
@@ -86,3 +90,22 @@ void mp3_sink_flush(void) {
 bool mp3_sink_has_pending(void) {
     return s_airplay ? airplay_raop_has_pending() : mp3_i2s_has_pending();
 }
+
+
+#else  /* !BOARD_HAS_SPEAKER */
+
+/* Stub implementations for builds without speaker */
+bool mp3_sink_init_speaker(uint32_t sample_rate) { return false; }
+void mp3_sink_deinit(void) { }
+bool mp3_sink_switch_airplay(uint32_t recv_ip, uint16_t rtsp_port, uint32_t local_ip) { return false; }
+bool mp3_sink_switch_speaker(void) { return false; }
+bool mp3_sink_is_airplay(void) { return false; }
+void mp3_sink_set_sample_rate(uint32_t rate) { }
+void mp3_sink_set_volume(uint8_t volume) { }
+void mp3_sink_set_metadata(const char* title, uint32_t duration_ms) { }
+void mp3_sink_set_progress(uint32_t elapsed_ms, uint32_t duration_ms) { }
+size_t mp3_sink_push(const int16_t* stereo_pcm, size_t n_frames, uint32_t timeout_ms) { return 0; }
+void mp3_sink_flush(void) { }
+bool mp3_sink_has_pending(void) { return false; }
+
+#endif

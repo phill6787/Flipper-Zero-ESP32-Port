@@ -25,11 +25,14 @@ Join the [Flipper Zero meets ESP32 - Discord](https://discord.gg/5DnAqFXaBC) for
 | **Waveshare ESP32-C6-LCD-1.9** | ESP32-C6 (RISC-V) | ST7789V2 320×172 | CST816S touch | — | — | — | SPI |
 | **Waveshare ESP32-C6-LCD-1.47** ⚠️ | ESP32-C6 (RISC-V) | JD9853 320×172 | AXS5106L touch | — | — | — | SPI |
 | **DIY ESP32-S3 with 2.8" TFT** ⚠️ | ESP32-S3 (Xtensa LX7) | 2.8" ILI9341 320×240 | 6× Tactile buttons | CC1101 | PN532 (I2C) | TX | SPI |
+| **Freenove ESP32-S3 Display 2.8"** ⚠️ | ESP32-S3R8 (Xtensa LX7, 8 MB PSRAM) | ILI9341 320×240 | Analog pot (nav) + 4 buttons | — ※ | — | — ※ | — (SDIO socket) |
 
 
 > ⚠️ **Waveshare ESP32-C6-LCD-1.47 — supported but barely usable.** The board builds, boots and the UI/touch work, but the ESP32-C6 has only **512 KB SRAM and no PSRAM**. RAM-heavy apps are effectively non-functional. In particular **WiFi**: a normal AP scan works, but **monitor mode / handshake capture fails** — by the time the app's buffers are allocated the WiFi driver can no longer allocate its DMA buffers (`esf_buf_setup_static: alloc eb fail` → `ESP_ERR_NO_MEM`), so no frames are received. Treat this board as usable only for lightweight apps until the WiFi app's memory footprint is reduced (it was designed for the PSRAM-equipped T-Embed).
 
 > ⚠️ **DIY ESP32-S3 with 2.8" TFT** - Currently supported via a fork pending full integration, work in progress, ready to flash bins also available in the discord, updated each release
+
+> ⚠️ **Freenove ESP32-S3 Display 2.8" (ES3C28P)** — display, the navigation potentiometer (virtual-detent Up/Down on an ADC1 pin) and the four buttons work; ※ = not enabled: the board carries no radios/NFC, they only exist as pins on the 4-pin expansion header (`GPIO2/3/14/21`), so SubGHz/IR/NRF24 apps are excluded until a module is wired and the matching `BOARD_HAS_*` flag is flipped in `components/furi_hal/boards/board_freenove_s3_display.h`. The microSD socket is wired as native SDIO (the port's SD HAL is SDSPI-only) and the ES8311 speaker/mic codec needs I2C bring-up the I2S HAL does not do, so both stay disabled for now.
 
 ![img](pic2.jpg)
 
@@ -245,11 +248,33 @@ A complete starter kit is in [sdcard.zip](https://github.com/Sor3nt/Flipper-Zero
 # Waveshare ESP32-C6
 ./buildAndFlash_Waveshare_c6_1.47.sh
 ./buildAndFlash_Waveshare_c6_1.9.sh
+
+# Freenove ESP32-S3 Display 2.8" (ILI9341 + FT6336G touch)
+./build.sh --board freenove_s3_display --build-only
 ```
 
 ### Build & Flash (Windows)
 
 Use `winbuild.py` — a single CLI that wraps build, flash and serial-monitor steps for `cmd.exe` / PowerShell. Requires Python 3 and ESP-IDF v5.4.1 installed at `C:\Espressif\frameworks\esp-idf-v5.4.1` (or override via `ESP_IDF_DIR`).
+
+> ⚠️ **Use the ESP-IDF v5.4.x line — 6.x cannot build this firmware.** ESP-IDF 6.x
+> ships mbedTLS 4 / TF-PSA-Crypto, which removed the DES/3DES API
+> (`mbedtls/des.h`, `mbedtls_des3_*`) that `components/nfc` uses and rejects
+> `CONFIG_MBEDTLS_DES_C` outright:
+> `tf_psa_crypto_config_check_user.h:153: #error "MBEDTLS_DES_C is not a valid configuration option."`
+> Installing the supported tree (already present at
+> `G:\.hw\ESP32\Flipper-Zero-ESP32-Port-main\Flipper-Zero-ESP32-Port-main\esp-idf-v5.4.1`):
+>
+> ```bat
+> git clone -b v5.4.1 --recursive https://github.com/espressif/esp-idf.git esp-idf-v5.4.1
+> esp-idf-v5.4.1\install.bat esp32s3 esp32c6
+> set ESP_IDF_DIR=%CD%\esp-idf-v5.4.1
+> ```
+>
+> `winbuild.py` auto-detects that tree and stops with this explanation if the
+> selected tree is 6.x (override with `ESP_IDF_ALLOW_UNSUPPORTED=1`). Stale
+> `sdkconfig` / `build_*/sdkconfig` files and build dirs from another IDF tree are
+> purged automatically on each build.
 
 ```bat
 :: One-time: install ESP-IDF python env
@@ -264,6 +289,9 @@ python winbuild.py build
 :: Build Waveshare ESP32-C6
 python winbuild.py build --board waveshare_c6
 
+:: Build the Freenove ESP32-S3 Display 2.8"
+python winbuild.py build --board freenove_s3_display
+
 :: Flash (port defaults to %ESPPORT% or COM14)
 python winbuild.py flash --port COM14
 
@@ -274,7 +302,7 @@ python winbuild.py monitor --duration 30
 python winbuild.py all --port COM14
 ```
 
-Boards: `t_embed` (default), `esp32s3`, `waveshare_c6` (or `waveshare_c6_1.9`), `waveshare_c6_1.47`. Override defaults with `ESP_IDF_DIR` and `ESPPORT` env vars. `monitor --reset` only works on USB-UART bridges, not on the ESP32-S3 native USB-Serial/JTAG — use `flash` or `all` to capture boot logs.
+Boards: `t_embed` (default), `esp32s3`, `waveshare_c6` (or `waveshare_c6_1.9`), `waveshare_c6_1.47`, `freenove_s3_display`. Override defaults with `ESP_IDF_DIR` and `ESPPORT` env vars. `monitor --reset` only works on USB-UART bridges, not on the ESP32-S3 native USB-Serial/JTAG — use `flash` or `all` to capture boot logs.
 
 ### Build a FAP
 

@@ -19,23 +19,40 @@ Usage examples:
     python winbuild.py cross-build --boards t_embed waveshare_c6
 
 Env vars (overridable):
-    ESP_IDF_DIR  - path to ESP-IDF (default: C:\\Espressif\\frameworks\\esp-idf-v5.4.1)
+    ESP_IDF_DIR  - path to ESP-IDF. This firmware needs the v5.4.x line (see the
+                   README); a 6.x tree is detected and rejected up front because its
+                   mbedTLS 4 / TF-PSA-Crypto dropped the DES/3DES API that
+                   components/nfc uses. Set ESP_IDF_ALLOW_UNSUPPORTED=1 to bypass.
     ESPPORT      - serial port (default: COM14)
 """
 
 import argparse
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-DEFAULT_ESP_IDF_DIR = (
-    r"C:\Espressif\frameworks\esp-idf-v5.4.1"
+# ESP-IDF trees to use, in order, when ESP_IDF_DIR is not set. This firmware is
+# built against the 5.4.x line (see README "Prerequisites" and the CI workflow).
+DEFAULT_ESP_IDF_DIRS = (
+    (
+        
+        r"G:\.hw\ESP32\Flipper-Zero-ESP32-Port-main\Flipper-Zero-ESP32-Port-main\esp-idf-v5.4.1",
+    )
     if sys.platform == "win32"
-    else str(Path.home() / "esp" / "esp-idf")
+    else (str(Path.home() / "esp" / "esp-idf"),)
 )
+
+# Major version of the supported ESP-IDF line. ESP-IDF 6.x ships mbedTLS 4 /
+# TF-PSA-Crypto, which removed the DES/3DES API (mbedtls/des.h, mbedtls_des3_*)
+# used by components/nfc and rejects CONFIG_MBEDTLS_DES_C outright:
+#   tf_psa_crypto_config_check_user.h:153: #error "MBEDTLS_DES_C is not a valid
+#   configuration option."
+# Building against 6.x therefore dies ~600 objects in. Detect it here instead.
+SUPPORTED_IDF_MAJOR = 5
 DEFAULT_PORT = "COM14" if sys.platform == "win32" else "/dev/ttyUSB0"
 DEFAULT_DURATION = 8.0
 
@@ -47,6 +64,7 @@ BOARDS = {
     "waveshare_c6_1.9":  ("waveshare_c6_1.9",      "esp32c6", "build_waveshare_c6"),
     "waveshare_c6_1.47": ("waveshare_c6_1.47",     "esp32c6", "build_waveshare_c6_1.47"),
     "thormini":          ("thormini",              "esp32s3", "build_thormini"),
+    "freenove_s3_display": ("freenove_s3_display", "esp32s3", "build_freenove"),
 }
 
 REPO_ROOT = Path(__file__).resolve().parent
@@ -60,12 +78,73 @@ def _board_cmake_args(flipper_board: str, build_dir: str) -> str:
     return args
 
 
+def _idf_version(idf_dir: Path):
+    """Return (major, minor, patch) from tools/cmake/version.cmake, or None."""
+    version_file = idf_dir / "tools" / "cmake" / "version.cmake"
+    try:
+        text = version_file.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+
+    def grab(component: str) -> int:
+        match = re.search(rf"set\(\s*{component}\s+(\d+)\s*\)", text)
+        return int(match.group(1)) if match else 0
+
+    return (
+        grab("IDF_VERSION_MAJOR"),
+        grab("IDF_VERSION_MINOR"),
+        grab("IDF_VERSION_PATCH"),
+    )
+
+
+def _check_idf_version(idf_dir: Path) -> None:
+    """Reject ESP-IDF lines this firmware cannot build against (6.x/mbedTLS 4)."""
+    version = _idf_version(idf_dir)
+    if version is None or version[0] == SUPPORTED_IDF_MAJOR:
+        return
+
+    version_str = ".".join(str(part) for part in version)
+    if os.environ.get("ESP_IDF_ALLOW_UNSUPPORTED"):
+        print(f"[warn] ESP-IDF {version_str} is not supported; continuing anyway "
+              f"(ESP_IDF_ALLOW_UNSUPPORTED is set).")
+        return
+
+    sys.exit(
+        f"ESP-IDF {version_str} at '{idf_dir}' cannot build this firmware.\n"
+        "ESP-IDF 6.x ships mbedTLS 4 / TF-PSA-Crypto, which removed DES/3DES\n"
+        "(mbedtls/des.h, mbedtls_des3_*) — required by components/nfc — and rejects\n"
+        "CONFIG_MBEDTLS_DES_C with:\n"
+        '    #error "MBEDTLS_DES_C is not a valid configuration option."\n'
+        "\n"
+        "The supported ESP-IDF v5.4.1 tree lives at:\n"
+        "    G:\\.hw\\ESP32\\Flipper-Zero-ESP32-Port-main\\Flipper-Zero-ESP32-Port-main\\"
+        "esp-idf-v5.4.1\n"
+        "(auto-detected; point ESP_IDF_DIR there explicitly if you moved it)\n"
+        "\n"
+        "Set ESP_IDF_ALLOW_UNSUPPORTED=1 to attempt it anyway.")
+
+
 def get_esp_idf_dir() -> Path:
-    p = Path(os.environ.get("ESP_IDF_DIR", DEFAULT_ESP_IDF_DIR))
-    if not p.exists():
-        sys.exit(
-            f"ESP_IDF_DIR '{p}' does not exist. "
-            "Set ESP_IDF_DIR or install ESP-IDF v5.4.x there.")
+    env_dir = os.environ.get("ESP_IDF_DIR")
+    if env_dir:
+        p = Path(env_dir)
+        if not p.exists():
+            sys.exit(f"ESP_IDF_DIR '{p}' does not exist.")
+    else:
+        found = next(
+            (Path(candidate) for candidate in DEFAULT_ESP_IDF_DIRS
+             if Path(candidate).exists()),
+            None)
+        if found is None:
+            sys.exit(
+                "No ESP-IDF installation found. This firmware requires ESP-IDF "
+                "v5.4.1 (see README). Expected at:\n"
+                "    G:\\.hw\\ESP32\\Flipper-Zero-ESP32-Port-main\\Flipper-Zero-ESP32-Port-main\\"
+                "esp-idf-v5.4.1\n"
+                "Or set ESP_IDF_DIR to the tree's path.")
+        p = found
+
+    _check_idf_version(p)
     return p
 
 
@@ -108,9 +187,9 @@ def cmd_check(args):
 
 def cmd_build(args):
     flipper_board, target, build_dir = BOARDS[args.board]
-    _purge_stale_sdkconfig(target, build_dir)
-    common = _board_cmake_args(flipper_board, build_dir)
     esp_idf_dir = get_esp_idf_dir()
+    _purge_stale_sdkconfig(target, build_dir, esp_idf_dir)
+    common = _board_cmake_args(flipper_board, build_dir)
     # FLIPPER_BOARD must also be in the env: fam_config.py reads it via
     # os.environ to filter board-incompatible apps (e.g. NFC/IR on Waveshare C6).
     extra = {"FLIPPER_BOARD": flipper_board}
@@ -200,12 +279,18 @@ def _sdkconfig_target(path: Path):
     return m.group(1) if m else None
 
 
-def _purge_stale_sdkconfig(target: str, build_dir: str):
+def _purge_stale_sdkconfig(target: str, build_dir: str, idf_dir: Path = None):
     """Mirror build.sh: delete root sdkconfig and BUILD_DIR/sdkconfig if their
     cached CONFIG_IDF_TARGET doesn't match the target we're about to build.
     Without this, switching boards (esp32s3 → esp32c6) leaves a contaminated
     cmake cache and the next build fails with 'sdkconfig was generated for
-    target X, but CMakeCache.txt contains Y'. """
+    target X, but CMakeCache.txt contains Y'.
+
+    If idf_dir is given, also drop the build dir when it was generated against a
+    *different ESP-IDF tree* (CMakeCache.txt pins IDF_PATH). Reusing a cache from
+    another IDF version — e.g. after moving from a 6.0.1 tree to the required
+    5.4.1 one — fails deep inside configure with hard-to-read errors.
+    """
     for p in (REPO_ROOT / "sdkconfig", REPO_ROOT / build_dir / "sdkconfig"):
         if not p.exists():
             continue
@@ -214,6 +299,29 @@ def _purge_stale_sdkconfig(target: str, build_dir: str):
             print(f"[cross-build] {p.relative_to(REPO_ROOT)} is for {cached!r}, "
                   f"removing for {target!r}")
             p.unlink()
+
+    if idf_dir is None:
+        return
+    cache = REPO_ROOT / build_dir / "CMakeCache.txt"
+    if not cache.exists():
+        return
+    try:
+        text = cache.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return
+    match = re.search(r"^IDF_PATH:PATH=(.+)$", text, re.MULTILINE)
+    if not match:
+        return
+    try:
+        cached_idf = Path(match.group(1).strip())
+        same = cached_idf.resolve() == idf_dir.resolve()
+    except OSError:
+        return
+    if not same:
+        print(f"[winbuild] {build_dir} was generated against {cached_idf}, not "
+              f"{idf_dir} — removing the build dir (it cannot be reused across "
+              f"ESP-IDF versions)")
+        shutil.rmtree(REPO_ROOT / build_dir, ignore_errors=True)
 
 
 def cmd_cross_build(args):
@@ -225,7 +333,7 @@ def cmd_cross_build(args):
     the shared root sdkconfig and breaks both builds.
     """
     esp_idf_dir = get_esp_idf_dir()
-    default_boards = ["t_embed", "esp32s3", "waveshare_c6_1.9", "waveshare_c6_1.47"]
+    default_boards = ["t_embed", "esp32s3", "waveshare_c6_1.9", "waveshare_c6_1.47", "freenove_s3_display"]
     boards_to_build = args.boards if args.boards else default_boards
 
     print(f"[cross-build] Building {len(boards_to_build)} board(s): "
@@ -242,7 +350,7 @@ def cmd_cross_build(args):
         flipper_board, target, build_dir = BOARDS[board]
         print(f"\n=== {board} ({target}, FLIPPER_BOARD={flipper_board}) ===")
 
-        _purge_stale_sdkconfig(target, build_dir)
+        _purge_stale_sdkconfig(target, build_dir, esp_idf_dir)
 
         common = _board_cmake_args(flipper_board, build_dir)
         extra = {"FLIPPER_BOARD": flipper_board}

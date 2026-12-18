@@ -32,29 +32,54 @@
 #define BOARD_PIN_ENCODER_B     5
 #define BOARD_PIN_ENCODER_BTN   0   /* Same as BOOT button */
 
-/* ---- LCD Pins (ST7789 via SPI) ---- */
-#define BOARD_PIN_LCD_MOSI      9
-#define BOARD_PIN_LCD_SCLK      11
-#define BOARD_PIN_LCD_DC        16
-#define BOARD_PIN_LCD_CS        41
-#define BOARD_PIN_LCD_RST       40
-#define BOARD_PIN_LCD_BL        21  /* Backlight PWM */
+/* ---- Hardware Button Pins ----
+ * All buttons are active-low switches to GND with internal pull-ups. Unwired
+ * buttons simply read released, so you can comment out BTN2/BTN3 to drop them. */
+#define BOARD_PIN_BUTTON_BOOT   0   /* BOOT button (GPIO0, active low; also enters the bootloader when held at reset) */
+#define BOARD_PIN_BUTTON_KEY    2   /* dedicated Back button (GPIO3 — strapping pin: JTAG source select, fine as a switch, just don't hold it during reset) */
+#define BOARD_PIN_BUTTON_2      13  /* Left (GPIO13 is wired to the ILI9341 SDO — safe: this driver never reads the panel) */
+#define BOARD_PIN_BUTTON_3      6   /* Right (GPIO6 is ES8311 ASDOUT — safe while the codec stays uninitialized) */
+#define BOARD_PIN_BATTERY_ADC   9   /* ANALOG_BAT_PIN, x2 divider (2500mV=0%, 4200mV=100%) */
+
+/* ---- Navigation potentiometer (analog knob — NOT a quadrature encoder) ----
+ * Wiring: one pot end to 3.3V, the other end to GND, the wiper to the ADC pin.
+ * The reading is quantized into virtual detents: turning the knob CW (rising
+ * value) walks menus Down, CCW walks Up — encoder feel without detent hardware.
+ * MUST be an ADC1 pin: ADC2 is unavailable while WiFi is running. */
+#define BOARD_PIN_POT_ADC       3    /* wiper — GPIO2 = ADC1_CH1 */
+#define BOARD_POT_DETENTS       32   /* virtual detents across the travel */
+#define BOARD_POT_DEADBAND      24   /* ADC counts of hysteresis at each detent boundary */
+#define BOARD_POT_MIN_RAW       0    /* trim: raw reading at the CCW end stop */
+#define BOARD_POT_MAX_RAW       4095 /* trim: raw reading at the CW end stop */
+
+/* ---- LCD Pins (ILI9341V via SPI) ---- */
+#define BOARD_PIN_LCD_MOSI      11
+#define BOARD_PIN_LCD_SCLK      12
+#define BOARD_PIN_LCD_DC        46
+#define BOARD_PIN_LCD_CS        10
+#define BOARD_PIN_LCD_RST       UINT16_MAX /* RESX is tied to the board reset — no host control */
+#define BOARD_PIN_LCD_BL        45  /* Backlight (LEDC PWM), active high */
 
 /* ---- LCD Display Configuration ---- */
-#define BOARD_LCD_H_RES         320     /* Native width after swap_xy */
-#define BOARD_LCD_V_RES         170     /* Native height after swap_xy */
+/* Panel is physically 240x320 portrait; TFT_eSPI rotation 1 (= esp_lcd swap_xy +
+ * mirror_x) turns it into the 320x240 landscape orientation the UI expects. */
+#define BOARD_LCD_H_RES         320
+#define BOARD_LCD_V_RES         240
 #define BOARD_LCD_SPI_HOST      SPI2_HOST
 #define BOARD_LCD_SPI_FREQ_HZ   (40 * 1000 * 1000)
 #define BOARD_LCD_CMD_BITS      8
 #define BOARD_LCD_PARAM_BITS    8
 #define BOARD_LCD_SWAP_XY       true
-#define BOARD_LCD_MIRROR_X      false   /* 180° rotated vs Waveshare */
-#define BOARD_LCD_MIRROR_Y      true    /* 180° rotated vs Waveshare */
-#define BOARD_LCD_INVERT_COLOR  true    /* T-Embed ST7789 uses display inversion ON */
-#define BOARD_LCD_GAP_X         0       /* TODO: verify gap on hardware */
-#define BOARD_LCD_GAP_Y         35      /* TODO: verify gap on hardware */
-#define BOARD_LCD_BL_ACTIVE_LOW false   /* Backlight is active-high */
-#define BOARD_LCD_COLOR_ORDER_BGR false /* RGB order with esp_lcd driver */
+#define BOARD_LCD_MIRROR_X      true
+#define BOARD_LCD_MIRROR_Y      false
+#define BOARD_LCD_INVERT_COLOR  true    /* ILI9341 needs INVON on this panel */
+#define BOARD_LCD_GAP_X         0
+#define BOARD_LCD_GAP_Y         0
+#define BOARD_LCD_BL_ACTIVE_LOW false   /* TFT_BACKLIGHT_ON is HIGH */
+#define BOARD_LCD_COLOR_ORDER_BGR false /* RGB element order with esp_lcd driver */
+
+/* Selects the ILI9341 panel driver instead of the ST7789 one (see furi_hal_display.c) */
+#define BOARD_LCD_PANEL_ILI9341 1
 
 /* Flipper framebuffer → display color mapping (RGB565, native byte order) */
 #define BOARD_LCD_FG_COLOR      0xA0FD  /* Flipper Orange 0xFDA0 byte-swapped for S3 SPI */
@@ -62,8 +87,9 @@
 #define BOARD_LCD_BG_COLOR      0x0000  /* Black */
 
 /* ---- SD Card Pins (shared SPI bus with LCD and CC1101) ---- */
-#define BOARD_PIN_SD_CS         13
-#define BOARD_PIN_SD_MISO       10
+#define BOARD_PIN_SD_CS         10
+#define BOARD_PIN_SD_MISO       12
+
 
 /* ---- Touch Controller — NOT PRESENT (rotary encoder input) ---- */
 #define BOARD_PIN_TOUCH_SCL     UINT16_MAX
@@ -76,16 +102,13 @@
 #define BOARD_TOUCH_I2C_TIMEOUT 0
 
 /* ---- SubGHz / CC1101 (shared SPI bus with LCD + SD) ---- */
-#define BOARD_PIN_CC1101_SCK    11      /* Shared with LCD_CLK and SD_SCLK */
-#define BOARD_PIN_CC1101_CSN    12      /* LORA_CS */
-#define BOARD_PIN_CC1101_MISO   10      /* Shared with SD_MISO */
-#define BOARD_PIN_CC1101_MOSI   9       /* Shared with LCD_MOSI and SD_MOSI */
-#define BOARD_PIN_CC1101_GDO0   3       /* LORA_IO0 — CC1101 GDO0 interrupt */
-#define BOARD_PIN_CC1101_GDO2   38      /* LORA_IO2 — CC1101 GDO2 */
-#define BOARD_PIN_CC1101_SW1    47      /* RF band switch: see table below */
-#define BOARD_PIN_CC1101_SW0    48      /* RF band switch: see table below */
+#define BOARD_PIN_CC1101_SCK    48      /* Shared with LCD_CLK and SD_SCLK */
+#define BOARD_PIN_CC1101_CSN    40      /* LORA_CS */
+#define BOARD_PIN_CC1101_MISO   2      /* Shared with SD_MISO */
+#define BOARD_PIN_CC1101_MOSI   47       /* Shared with LCD_MOSI and SD_MOSI */
+#define BOARD_PIN_CC1101_GDO0   5       /* LORA_IO0 — CC1101 GDO0 interrupt */
 /* Band selection: SW1=H SW0=L → 315MHz, SW1=L SW0=H → 868/915MHz, SW1=H SW0=H → 434MHz */
-#define BOARD_CC1101_SPI_SHARED 1       /* CC1101 shares SPI2_HOST with LCD+SD (CS-muxed) */
+#define BOARD_CC1101_SPI_SHARED 0       /* CC1101 shares SPI2_HOST with LCD+SD (CS-muxed) */
 
 /* ---- NRF24L01 (built-in, parallel to CC1101 on the shared SPI bus) ---- */
 /* The T-Embed CC1101 board carries an on-board NRF24L01 that sits on the same
@@ -130,15 +153,16 @@
 
 /* ---- Features ---- */
 #define BOARD_HAS_TOUCH         0
-#define BOARD_HAS_ENCODER       1
+#define BOARD_HAS_ENCODER       0
 #define BOARD_HAS_SD_CARD       1
 #define BOARD_HAS_BLE           1
 #define BOARD_HAS_RGB_LED       1
 #define BOARD_HAS_VIBRO         0
-#define BOARD_HAS_SPEAKER       1
-#define BOARD_HAS_IR            1
+#define BOARD_HAS_SPEAKER       0
+#define BOARD_HAS_IR            0
 #define BOARD_HAS_IBUTTON       0
-#define BOARD_HAS_RFID          1
+#define BOARD_HAS_RFID          0
+#define BOARD_HAS_ANALOG_NAVIGATION 1
 
 /* ---- RFID / RDM6300 (UART, 125kHz read-only) ---- */
 #define BOARD_PIN_RFID_RX       44      /* GROVE / SERIAL_RX */
@@ -146,7 +170,7 @@
 #define BOARD_RFID_UART_NUM     1       /* UART1 */
 #define BOARD_HAS_NFC           1
 #define BOARD_HAS_SUBGHZ        1       /* Built-in CC1101 */
-#define BOARD_HAS_MIC           1
+#define BOARD_HAS_MIC           0
 
 /* Battery Charger */
 #define BQ27220_ADDR            0x55

@@ -9,3 +9,10 @@ dependencies:
     version: "^3.0.0"
     rules:
       - if: "target in [esp32, esp32s2, esp32s3, esp32c3, esp32c6]"
+  # ILI9341 SPI panel driver (Freenove ESP32-S3 Display 2.8"). ESP-IDF core only
+  # ships the ST7789 + SSD1306 vendor drivers, so the ILI9341 comes from the
+  # registry. Only referenced when a board sets BOARD_LCD_PANEL_ILI9341.
+  espressif/esp_lcd_ili9341:
+    version: "^2.1.0"
+    rules:
+      - if: "target in [esp32, esp32s2, esp32s3]"

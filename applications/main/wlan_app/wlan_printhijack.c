@@ -20,6 +20,10 @@
 #include <lwip/netif.h>
 #include <lwip/tcpip.h>
 #include <esp_netif.h>
+/* esp_netif_get_netif_impl() (the lwip `struct netif*` behind an esp_netif) is
+ * declared here, not in esp_netif.h — esp_netif.h only has the _name variant,
+ * which returns a string and must never be cast to struct netif*. */
+#include <esp_netif_net_stack.h>
 
 #define TAG "PrintHijack"
 

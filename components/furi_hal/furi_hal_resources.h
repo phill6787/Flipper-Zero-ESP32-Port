@@ -46,9 +46,11 @@ extern const GpioPin gpio_lcd_cs;   /* GPIO7  - Chip Select */
 extern const GpioPin gpio_lcd_rst;  /* GPIO14 - Reset */
 extern const GpioPin gpio_lcd_bl;   /* GPIO15 - Backlight (PWM) */
 
-/* SD Card Pins (Waveshare ESP32-C6-LCD-1.9, shared SPI2_HOST) */
-extern const GpioPin gpio_sdcard_cs;   /* GPIO20 - SD Chip Select */
-extern const GpioPin gpio_sdcard_miso; /* GPIO19 - SD MISO */
+/* SD Card Pins (mapped from BOARD_PIN_SD_* of the selected board header) */
+extern const GpioPin gpio_sdcard_cs;   /* SD Chip Select (always used) */
+extern const GpioPin gpio_sdcard_miso; /* SD MISO (also the MISO of a shared display bus) */
+extern const GpioPin gpio_sdcard_sck;  /* SD SCLK -- valid only on boards with a dedicated SD bus */
+extern const GpioPin gpio_sdcard_mosi; /* SD MOSI -- valid only on boards with a dedicated SD bus */
 
 /* Touch Pins (Waveshare ESP32-C6-LCD-1.9, CST816S via I2C) */
 extern const GpioPin gpio_touch_scl;   /* GPIO8  - I2C SCL */

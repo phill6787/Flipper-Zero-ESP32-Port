@@ -2,14 +2,18 @@
  * @file furi_hal_touch.c
  * Capacitive touch controller driver (I2C, legacy driver API).
  *
- * Supports two controllers, selected by the board header:
+ * Supports three controllers, selected by the board header:
  *   - CST816S  (default): e.g. Waveshare C6-LCD-1.9    @ 0x15, data reg 0x00
  *   - AXS5106L (#define BOARD_TOUCH_AXS5106L): e.g.
  *                          Waveshare C6-Touch-LCD-1.47  @ 0x63, data reg 0x01
+ *   - FT6336G  (#define BOARD_TOUCH_FT6336G): e.g.
+ *                          Freenove ESP32-S3 Display 2.8" @ 0x38, data reg 0x02
  *
- * Both report touch points as 12-bit X/Y with the high nibble in the first
+ * All three report touch points as 12-bit X/Y with the high nibble in the first
  * byte (& 0x0F) — only the data register, packet length and field offsets
  * differ, so they share one decode path parameterised by the macros below.
+ * Only the CST816S decodes hardware gestures; the other two report coordinates
+ * only and the input layer derives swipes from X/Y motion.
  *
  * Uses the legacy i2c driver API (these chips don't work with i2c_master.h).
  */
@@ -38,7 +42,21 @@
  * raw[XY_OFFSET + 2/3]       = Y high(&0x0F)/low byte
  * RST_LOW/HIGH_MS            = reset pulse timing for this chip
  */
-#ifdef BOARD_TOUCH_AXS5106L
+#if defined(BOARD_TOUCH_FT6336G)
+/* FT6336G (Freenove ES3C28P): TD_STATUS (0x02) holds the finger count, followed by
+ * P1_XH/P1_XL/P1_YH/P1_YL at 0x03..0x06 and the weight/misc bytes. Reading from
+ * 0x02 with the CST816S-style decode below maps 1:1 onto that layout. The chip does
+ * expose a GEST_ID register (0x01), but the values are laid out differently than the
+ * CST816S ones, so — like the AXS5106L — the input layer derives swipes from motion. */
+#define TOUCH_CHIP_NAME    "FT6336G"
+#define TOUCH_DATA_REG     0x02
+#define TOUCH_DATA_LEN     7
+#define TOUCH_FINGER_IDX   0
+#define TOUCH_XY_OFFSET    1
+#define TOUCH_RST_LOW_MS   10
+#define TOUCH_RST_HIGH_MS  300
+#define TOUCH_NO_HW_GESTURE
+#elif defined(BOARD_TOUCH_AXS5106L)
 #define TOUCH_CHIP_NAME    "AXS5106L"
 #define TOUCH_DATA_REG     0x01
 #define TOUCH_DATA_LEN     14
@@ -46,6 +64,7 @@
 #define TOUCH_XY_OFFSET    2
 #define TOUCH_RST_LOW_MS   200
 #define TOUCH_RST_HIGH_MS  300
+#define TOUCH_NO_HW_GESTURE
 #else
 #define TOUCH_CHIP_NAME    "CST816S"
 #define TOUCH_DATA_REG     0x00
@@ -79,7 +98,8 @@ static bool touch_i2c_read(uint8_t reg, uint8_t* data, size_t len) {
 #endif
 }
 
-#ifndef BOARD_TOUCH_AXS5106L
+/* Register writes are only used by the CST816S init path. */
+#if !defined(TOUCH_NO_HW_GESTURE)
 static bool touch_i2c_write(uint8_t reg, uint8_t value) {
     uint8_t buf[2] = {reg, value};
     esp_err_t err = i2c_master_write_to_device(
@@ -140,7 +160,16 @@ void furi_hal_touch_init(void) {
         return;
     }
 
-#ifdef BOARD_TOUCH_AXS5106L
+#if defined(BOARD_TOUCH_FT6336G)
+    /* FT6336G: no "normal mode" command is required after the reset pulse above.
+     * Just verify the chip answers on I2C by reading TD_STATUS (register 0x02). */
+    uint8_t td_status = 0;
+    if(touch_i2c_read(0x02, &td_status, 1)) {
+        ESP_LOGI(TAG, "FT6336G responding (TD_STATUS=0x%02X)", td_status);
+    } else {
+        ESP_LOGW(TAG, "FT6336G not responding (addr 0x%02X)", TOUCH_I2C_ADDR);
+    }
+#elif defined(BOARD_TOUCH_AXS5106L)
     /* AXS5106L: there is no "normal mode" command like the CST816S; just verify
      * the chip answers by reading its device ID from register 0x08. */
     uint8_t id[2] = {0};
@@ -215,9 +244,9 @@ bool furi_hal_touch_read(TouchData* data) {
         return false;
     }
 
-#ifdef BOARD_TOUCH_AXS5106L
-    /* The AXS5106L doesn't report hardware gestures — leave gesture None and
-     * let the input layer derive swipes from X/Y motion. */
+#ifdef TOUCH_NO_HW_GESTURE
+    /* These controllers don't report usable hardware gestures — leave gesture None
+     * and let the input layer derive swipes from X/Y motion. */
     data->gesture = TouchGestureNone;
 #else
     data->gesture = (TouchGesture)raw[1];
@@ -231,7 +260,7 @@ bool furi_hal_touch_read(TouchData* data) {
 uint8_t furi_hal_touch_get_gesture(void) {
     if(!touch_initialized) return 0;
 
-#ifdef BOARD_TOUCH_AXS5106L
+#ifdef TOUCH_NO_HW_GESTURE
     return 0; /* no hardware gestures on this controller */
 #else
     uint8_t data[TOUCH_DATA_LEN] = {0};

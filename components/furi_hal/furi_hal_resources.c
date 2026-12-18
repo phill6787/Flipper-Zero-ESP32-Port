@@ -21,9 +21,15 @@ const GpioPin gpio_lcd_cs  = {.port = NULL, .pin = BOARD_PIN_LCD_CS};
 const GpioPin gpio_lcd_rst = {.port = NULL, .pin = BOARD_PIN_LCD_RST};
 const GpioPin gpio_lcd_bl  = {.port = NULL, .pin = BOARD_PIN_LCD_BL};
 
-/* SD Card Pins */
+/* SD Card Pins.
+ * CS and MISO are used on every board (MISO is also the MISO of the display bus
+ * wherever the card shares it). SCK/MOSI only carry a pin on boards that give
+ * the card its own SPI bus -- BOARD_PIN_SD_SCK/SD_MOSI default to UINT16_MAX in
+ * boards/board.h, and furi_hal_sd.c initializes that bus from them. */
 const GpioPin gpio_sdcard_cs   = {.port = NULL, .pin = BOARD_PIN_SD_CS};
 const GpioPin gpio_sdcard_miso = {.port = NULL, .pin = BOARD_PIN_SD_MISO};
+const GpioPin gpio_sdcard_sck  = {.port = NULL, .pin = BOARD_PIN_SD_SCK};
+const GpioPin gpio_sdcard_mosi = {.port = NULL, .pin = BOARD_PIN_SD_MOSI};
 
 /* Touch Pins */
 const GpioPin gpio_touch_scl = {.port = NULL, .pin = BOARD_PIN_TOUCH_SCL};
